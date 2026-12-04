@@ -71,7 +71,7 @@ public class StudySessionsController : ControllerBase
         if (dto.CompletedAt < dto.StartedAt)
         {
             ModelState.AddModelError(nameof(dto.CompletedAt), "O fim da sessão não pode ser antes do início.");
-            return BadRequest(ModelState);
+            return ValidationProblem(ModelState);
         }
 
         var (outcome, session) = await _studyService.CompleteSessionAsync(User.GetUserId(), dto);

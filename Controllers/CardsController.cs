@@ -1,5 +1,6 @@
 using cardvoz_api.Auth;
 using cardvoz_api.DTOs.Cards;
+using cardvoz_api.DTOs.Decks;
 using cardvoz_api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -78,15 +79,15 @@ public class CardsController : ControllerBase
             return BadRequest(ModelState);
         }
 
-        try
+        var (outcome, card) = await _cardService.CreateAsync(User.GetUserId(), dto);
+        return outcome switch
         {
-            var created = await _cardService.CreateAsync(User.GetUserId(), dto);
-            return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
-        }
-        catch (KeyNotFoundException ex)
-        {
-            return NotFound(new { message = ex.Message });
-        }
+            // O mesmo pedido chegou de novo: responde com a ficha que já foi criada
+            CreateOutcome.Existing => Ok(card),
+            CreateOutcome.Conflict => Conflict(new { message = "Este identificador já está em uso." }),
+            CreateOutcome.NotFound => NotFound(new { message = $"Baralho com ID {dto.DeckId} não foi encontrado." }),
+            _ => CreatedAtAction(nameof(GetById), new { id = card!.Id }, card)
+        };
     }
 
     /// <summary>

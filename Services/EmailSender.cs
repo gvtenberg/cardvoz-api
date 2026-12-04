@@ -38,6 +38,9 @@ public class EmailSender
             EnableSsl = true,
             Credentials = string.IsNullOrEmpty(_settings.User) ? null : new NetworkCredential(_settings.User, _settings.Password)
         };
-        await client.SendMailAsync(message);
+        // Servidor de e-mail lento ou bloqueado não pode segurar o cadastro: quem
+        // desistia e tentava de novo recebia "Já existe uma conta com este e-mail"
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await client.SendMailAsync(message, timeout.Token);
     }
 }

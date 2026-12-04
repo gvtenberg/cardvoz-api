@@ -11,6 +11,8 @@ public enum SendConfirmationResult
     /// <summary>Pediu de novo em menos de 1 minuto: nada foi enviado.</summary>
     TooSoon,
     NotConfigured,
+    /// <summary>O servidor de e-mail falhou ou demorou demais: nada foi enviado.</summary>
+    Failed,
     NotFound
 }
 
@@ -59,27 +61,45 @@ public class EmailConfirmationService
             old.UsedAt = now;
 
         var (token, hash) = _tokenService.CreateRefreshToken();
-        _context.EmailConfirmationTokens.Add(new EmailConfirmationToken
+        var confirmation = new EmailConfirmationToken
         {
             UserId = userId,
             TokenHash = hash,
             CreatedAt = now,
             ExpiresAt = now + Validity
-        });
+        };
+        _context.EmailConfirmationTokens.Add(confirmation);
         await _context.SaveChangesAsync();
 
         // O código vai depois do #: o navegador não o envia a nenhum servidor
         var link = $"{_email.SiteUrl}/confirmar-email/#codigo={token}";
-        await _email.SendAsync(user.Email, "Confirme o seu e-mail no CardVoz",
-            $"Olá, {user.Name}.\n\n" +
+        try
+        {
+            await SendLinkAsync(user.Email, link);
+        }
+        catch (Exception ex)
+        {
+            // O link não saiu: sem apagar o código, o próximo pedido responderia
+            // "Já enviamos um link há menos de 1 minuto" sem nada ter sido enviado
+            _logger.LogError(ex, "Não foi possível enviar a confirmação de e-mail da conta {UserId}.", userId);
+            _context.EmailConfirmationTokens.Remove(confirmation);
+            await _context.SaveChangesAsync();
+            return SendConfirmationResult.Failed;
+        }
+        return SendConfirmationResult.Sent;
+    }
+
+    // Sem o nome da conta: o cadastro é aberto, e o nome seria um texto livre de quem
+    // cadastrou, enviado pelo remetente do CardVoz ao e-mail de outra pessoa
+    private Task SendLinkAsync(string to, string link) =>
+        _email.SendAsync(to, "Confirme o seu e-mail no CardVoz",
+            "Olá!\n\n" +
             "Para confirmar que este e-mail é seu, abra o link abaixo. Ele vale por 24 horas.\n\n" +
             $"{link}\n\n" +
             "Confirmar não é obrigatório para usar o CardVoz: serve para você também poder " +
             "entrar com o Google usando este e-mail, sem criar outra conta.\n\n" +
             "Se você não criou uma conta no CardVoz, ignore este e-mail.\n\n" +
             "Equipe CardVoz");
-        return SendConfirmationResult.Sent;
-    }
 
     /// <summary>Confirma com o código do link. false = código inválido, usado ou vencido.</summary>
     public async Task<bool> ConfirmAsync(string token)
