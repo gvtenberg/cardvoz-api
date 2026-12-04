@@ -123,12 +123,15 @@ public class Card
         if (current <= 0)
             return 1;
 
+        // Ficha sem a data (respondida por uma API anterior à revisão espaçada): vence
+        // 1 dia depois da última resposta, como o site assume
+        var due = NextReviewAt ?? LastAnsweredAt!.Value.AddDays(current);
         long next;
-        if (NextReviewAt.HasValue && answeredAt >= NextReviewAt.Value)
+        if (answeredAt >= due)
         {
             // Na data ou atrasada: metade do atraso conta como intervalo cumprido,
             // e o intervalo sempre cresce pelo menos 1 dia
-            var lateMs = Ms(answeredAt - NextReviewAt.Value);
+            var lateMs = Ms(answeredAt - due);
             next = Math.Max(current + 1, RoundDiv((2 * current * DayMs + lateMs) * ReviewEase, 2000 * DayMs));
         }
         else

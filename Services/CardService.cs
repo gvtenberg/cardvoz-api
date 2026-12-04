@@ -1,5 +1,6 @@
 using cardvoz_api.Data;
 using cardvoz_api.DTOs.Cards;
+using cardvoz_api.DTOs.Decks;
 using cardvoz_api.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -72,12 +73,27 @@ public class CardService : ICardService
         };
     }
 
-    public async Task<CardResponseDto> CreateAsync(Guid userId, CreateCardDto dto)
+    public async Task<(CreateOutcome Outcome, CardResponseDto? Card)> CreateAsync(Guid userId, CreateCardDto dto)
     {
         var deck = await _context.Decks.FirstOrDefaultAsync(d => d.Id == dto.DeckId && d.UserId == userId);
         if (deck == null)
         {
-            throw new KeyNotFoundException($"Baralho com ID {dto.DeckId} não foi encontrado.");
+            return (CreateOutcome.NotFound, null);
+        }
+
+        if (dto.Id is Guid id)
+        {
+            // Pedido repetido (a resposta do primeiro se perdeu): devolve a ficha já criada
+            var existing = await _context.Cards.AsNoTracking()
+                .Where(c => c.Id == id)
+                .Select(c => new { Card = c, c.Deck!.UserId })
+                .FirstOrDefaultAsync();
+            if (existing != null)
+            {
+                return existing.UserId == userId
+                    ? (CreateOutcome.Existing, ToDto(existing.Card))
+                    : (CreateOutcome.Conflict, null);
+            }
         }
 
         var displayOrder = dto.DisplayOrder;
@@ -99,6 +115,8 @@ public class CardService : ICardService
             DisplayOrder = displayOrder,
             CreatedAt = DateTime.UtcNow
         };
+        if (dto.Id is Guid newId)
+            card.Id = newId;
         card.SetHistory(dto.CorrectCount, dto.IncorrectCount, dto.LastAnsweredAt, dto.LastWasCorrect, dto.ReviewEase, dto.NextReviewAt);
 
         _context.Cards.Add(card);
@@ -108,23 +126,25 @@ public class CardService : ICardService
 
         _logger.LogInformation("Ficha criada com sucesso: ID {CardId} no Baralho {DeckId}", card.Id, deck.Id);
 
-        return new CardResponseDto
-        {
-            Id = card.Id,
-            DeckId = card.DeckId,
-            Question = card.Question,
-            Answer = card.Answer,
-            VoiceNotes = card.VoiceNotes,
-            DisplayOrder = card.DisplayOrder,
-            CreatedAt = card.CreatedAt,
-            CorrectCount = card.CorrectCount,
-            IncorrectCount = card.IncorrectCount,
-            LastAnsweredAt = card.LastAnsweredAt,
-            LastWasCorrect = card.LastWasCorrect,
-            ReviewEase = card.ReviewEase,
-            NextReviewAt = card.NextReviewAt
-        };
+        return (CreateOutcome.Created, ToDto(card));
     }
+
+    private static CardResponseDto ToDto(Card card) => new()
+    {
+        Id = card.Id,
+        DeckId = card.DeckId,
+        Question = card.Question,
+        Answer = card.Answer,
+        VoiceNotes = card.VoiceNotes,
+        DisplayOrder = card.DisplayOrder,
+        CreatedAt = card.CreatedAt,
+        CorrectCount = card.CorrectCount,
+        IncorrectCount = card.IncorrectCount,
+        LastAnsweredAt = card.LastAnsweredAt,
+        LastWasCorrect = card.LastWasCorrect,
+        ReviewEase = card.ReviewEase,
+        NextReviewAt = card.NextReviewAt
+    };
 
     public async Task<CardResponseDto?> UpdateAsync(Guid userId, Guid id, UpdateCardDto dto)
     {

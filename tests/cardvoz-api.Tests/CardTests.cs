@@ -181,4 +181,18 @@ public class CardTests
         Assert.Equal(Card.DefaultReviewEase, incompleto.ReviewEase);
         Assert.Equal(3, incompleto.CorrectCount);
     }
+
+    [Fact]
+    public void Ficha_com_acerto_e_sem_data_de_revisao_vence_1_dia_depois_da_ultima_resposta()
+    {
+        // Ficha respondida por uma API anterior à revisão espaçada: mesma conta do site,
+        // que assume o vencimento em T0 + 1 dia. 10 dias depois, são 9 de atraso:
+        // (2 × 1 + 9) × 2,5 ÷ 2 = 13,75 → 14 dias (e não os 25 do ramo "antes da data")
+        // (SetHistory preencheria a data; aqui é a linha como a API antiga a deixou)
+        var card = new Card { CorrectCount = 1, LastAnsweredAt = T0, LastWasCorrect = true };
+
+        card.RecordAnswer(true, T0.AddDays(10));
+
+        Assert.Equal(14, card.ReviewIntervalDays);
+    }
 }

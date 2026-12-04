@@ -14,8 +14,10 @@ public class AuthService : IAuthService
     private static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
 
     /// <summary>
-    /// Dois pedidos quase simultâneos com o mesmo token (ex.: duas abas) não são
-    /// tratados como roubo dentro desta janela.
+    /// Janela em que um token recém-trocado ainda renova a sessão. Cobre a resposta que
+    /// não chegou (página recarregada ou internet que caiu no meio do pedido) e dois
+    /// pedidos quase simultâneos: sem ela, a pessoa era deslogada sem ter feito nada.
+    /// Depois da janela, o reuso é tratado como roubo.
     /// </summary>
     private static readonly TimeSpan RefreshReuseGracePeriod = TimeSpan.FromSeconds(30);
 
@@ -190,11 +192,14 @@ public class AuthService : IAuthService
         }
 
         var now = DateTime.UtcNow;
-        if (stored.RevokedAt.HasValue)
+        if (stored.RevokedAt.HasValue && !await WasJustRotatedAsync(stored, now))
         {
             // Um token já trocado voltou a ser usado: sinal de que foi copiado.
-            // Encerra todas as sessões da pessoa por segurança.
-            if (now - stored.RevokedAt.Value > RefreshReuseGracePeriod)
+            // Encerra todas as sessões da pessoa por segurança. Token revogado de outro
+            // jeito (logout, senha nova, ou esta mesma limpeza) só deixa de valer: se
+            // contasse como roubo, cada aparelho com sessão antiga derrubava a sessão
+            // nova do outro, e a pessoa ficava entrando de novo sem parar
+            if (stored.ReplacedByTokenId != null && now - stored.RevokedAt.Value > RefreshReuseGracePeriod)
             {
                 await RevokeAllAsync(stored.UserId, now);
                 _logger.LogWarning("Reuso de token de renovação; sessões encerradas: {UserId}", stored.UserId);
@@ -214,21 +219,49 @@ public class AuthService : IAuthService
         // como reuso (encerrando todas as sessões da pessoa)
         await using var transaction = await _context.Database.BeginTransactionAsync();
 
-        // Revoga de forma atômica: se dois pedidos usarem o mesmo token ao mesmo
-        // tempo, só um consegue a troca.
-        var revoked = await _context.RefreshTokens
-            .Where(t => t.Id == stored.Id && t.RevokedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now));
-        if (revoked == 0)
+        RefreshToken? replacing = null;
+        if (!stored.RevokedAt.HasValue)
         {
-            return AuthResult.Fail(AuthFailure.InvalidRefreshToken);
+            // Revoga de forma atômica: se dois pedidos usarem o mesmo token ao mesmo
+            // tempo, só um faz a troca.
+            var revoked = await _context.RefreshTokens
+                .Where(t => t.Id == stored.Id && t.RevokedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now));
+            if (revoked == 1)
+            {
+                stored.RevokedAt = now;
+                replacing = stored;
+            }
+            else
+            {
+                // Outro pedido revogou o token neste instante: só segue se foi uma troca
+                // (quem saiu da conta não volta a entrar com o token antigo)
+                await _context.Entry(stored).ReloadAsync();
+                if (!await WasJustRotatedAsync(stored, now))
+                {
+                    return AuthResult.Fail(AuthFailure.InvalidRefreshToken);
+                }
+            }
         }
 
-        stored.RevokedAt = now;
-        var result = await IssueTokensAsync(stored.User, replacing: stored);
+        // Token trocado há instantes (replacing nulo): o navegador não recebeu o par
+        // novo, então recebe outro. O par perdido vence sozinho sem nunca ter sido usado
+        var result = await IssueTokensAsync(stored.User, replacing);
         await transaction.CommitAsync();
         return result;
     }
+
+    /// <summary>
+    /// O token foi trocado por outro dentro da janela de tolerância, e o substituto
+    /// ainda vale. Não vale para token revogado por logout, senha nova ou suspeita de
+    /// roubo, nem se o substituto já foi usado ou revogado (aí o navegador recebeu o
+    /// par novo, e quem apresenta o antigo é outra pessoa).
+    /// </summary>
+    private async Task<bool> WasJustRotatedAsync(RefreshToken token, DateTime now) =>
+        token.RevokedAt.HasValue
+        && token.ReplacedByTokenId != null
+        && now - token.RevokedAt.Value <= RefreshReuseGracePeriod
+        && await _context.RefreshTokens.AnyAsync(t => t.Id == token.ReplacedByTokenId && t.RevokedAt == null);
 
     public async Task LogoutAsync(string refreshToken)
     {

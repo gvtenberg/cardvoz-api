@@ -29,7 +29,7 @@ O CardVoz é um app de **fichas de estudo (flashcards) para pessoas cegas e com 
 
 - O site libera o domínio na API por `CORS_ALLOWED_ORIGINS` (sem barra no final).
 - **Ordem de publicação** de mudança que mexe em tabela: migration no `cardvoz-db` → API → site. O site chama rotas que precisam existir.
-- O site trata 404/405 de rota nova como "rota ainda não existe" e volta ao caminho antigo. Por isso uma rota nova pode ser publicada antes de o site usá-la.
+- Desde a 0.11.0 o site não tem mais "caminho antigo": erro de uma rota é erro de verdade. Rota ou campo novo precisa estar publicado na API antes do site que o usa (campo a mais no pedido a API antiga ignora).
 
 ---
 
@@ -54,7 +54,9 @@ Program.cs     Injeção de dependências, autenticação, CORS, limites e Swagg
 ## 4. Login e sessão
 
 - Token de acesso JWT de 15 minutos (HS256, algoritmo fixo) e token de renovação de 30 dias, aleatório (256 bits), guardado só como hash SHA-256.
-- A renovação troca o token (rotação). Token já trocado reapresentado depois de 30 segundos é tratado como roubo e encerra todas as sessões da pessoa. O site garante uma renovação por vez, inclusive entre abas.
+- A renovação troca o token (rotação). Token já trocado reapresentado depois de 30 segundos é tratado como roubo e encerra todas as sessões da pessoa. Dentro dos 30 segundos ele renova de novo, se o substituto ainda não foi usado nem revogado: é a resposta que não chegou (página recarregada no meio do pedido). Só token **trocado** conta como roubo: o revogado por logout, senha nova ou pela própria limpeza responde 401 e não derruba mais nada (senão cada aparelho com sessão antiga encerrava a sessão nova do outro). O site garante uma renovação por vez, inclusive entre abas.
+- Toda escrita que a fila do site pode repetir aceita o id gerado no aparelho e responde 200 com o que já foi salvo: `/decks/import`, `/study-sessions/complete` e, desde dez/2026, `POST /cards`. Rota de escrita nova que entre na fila segue a mesma regra.
+- Erro de campo acrescentado no controller sai com `ValidationProblem(ModelState)`, nunca `BadRequest(ModelState)`: o site só lê `errors.Campo`.
 - Senha com hash PBKDF2-SHA512 (100 mil iterações, com salt). 5 erros seguidos bloqueiam por 15 minutos.
 - **Só junte contas com o e-mail confirmado:** entrar com o Google num e-mail que tem conta com senha liga o Google a ela quando o e-mail já foi confirmado (`EmailConfirmedAt`); sem confirmar, responde 409. Juntar sem confirmar deixaria quem cadastrou o e-mail de outra pessoa entrar na conta dela.
 - **Duas gravações ao mesmo tempo:** estudo (`/complete` e `/review`) trava o baralho, e criar, importar, renomear e copiar travam os baralhos da pessoa (`Data/DbLocks.cs`, `pg_advisory_xact_lock` dentro de uma transação). Sem isso, dois aparelhos enviando juntos perdiam acertos e erros, e o mesmo pedido repetido dava 500 em vez de 200. A renovação de sessão revoga o token antigo e cria o novo na mesma transação.

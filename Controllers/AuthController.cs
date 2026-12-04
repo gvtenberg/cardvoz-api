@@ -86,6 +86,7 @@ public class AuthController : ControllerBase
             SendConfirmationResult.AlreadyConfirmed => Conflict(new { message = "O seu e-mail já está confirmado." }),
             SendConfirmationResult.TooSoon => StatusCode(StatusCodes.Status429TooManyRequests, new { message = "Já enviamos um link há menos de 1 minuto. Confira o seu e-mail ou espere um pouco para pedir de novo." }),
             SendConfirmationResult.NotConfigured => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "O envio de e-mail ainda não está configurado. Peça ajuda à equipe do CardVoz." }),
+            SendConfirmationResult.Failed => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Não foi possível enviar o e-mail agora. Tente de novo em alguns minutos." }),
             _ => NotFound(new { message = "Conta não encontrada." })
         };
     }

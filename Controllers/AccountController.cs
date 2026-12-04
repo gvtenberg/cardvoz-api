@@ -57,9 +57,12 @@ public class AccountController : ControllerBase
         };
     }
 
-    private BadRequestObjectResult FieldError(string field, string message)
+    // ValidationProblem devolve { errors: { Campo: [...] } }, o formato que o site lê.
+    // BadRequest(ModelState) devolvia { Campo: [...] }, e "Senha incorreta." nunca
+    // chegava ao campo
+    private ActionResult FieldError(string field, string message)
     {
         ModelState.AddModelError(field, message);
-        return BadRequest(ModelState);
+        return ValidationProblem(ModelState);
     }
 }
