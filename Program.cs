@@ -33,6 +33,8 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles;
         options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
         options.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
+        // O PostgreSQL recusa o caractere NUL em texto (viraria erro 500)
+        options.JsonSerializerOptions.Converters.Add(new cardvoz_api.DTOs.NoNulStringConverter());
     });
 
 // === CONFIGURAÇÃO DO SWAGGER/OPENAPI ===
@@ -242,6 +244,15 @@ using (var scope = app.Services.CreateScope())
 // === PIPELINE HTTP ===
 app.UseForwardedHeaders();
 app.UseCors("AllowFrontend");
+
+// Erro sem tratamento vira 500 em JSON. Depois do CORS de propósito: sem isto, a
+// resposta saía sem os cabeçalhos de CORS, o navegador a bloqueava e o site
+// mostrava "Confira sua internet" para um problema que era da API
+app.UseExceptionHandler(handler => handler.Run(context =>
+{
+    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    return context.Response.WriteAsJsonAsync(new { message = "Algo deu errado no CardVoz. Tente de novo em instantes." });
+}));
 
 app.UseSwagger();
 app.UseSwaggerUI(c =>

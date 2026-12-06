@@ -4,6 +4,13 @@ namespace cardvoz_api.DTOs.Cards;
 
 public class CreateCardDto
 {
+    /// <summary>
+    /// Id gerado no aparelho (opcional). Se o mesmo pedido chegar de novo (a resposta
+    /// se perdeu e a fila do site reenviou), a API devolve a ficha que já criou em vez
+    /// de criar outra igual.
+    /// </summary>
+    public Guid? Id { get; set; }
+
     public Guid DeckId { get; set; }
 
     [Required(ErrorMessage = "A pergunta é obrigatória.")]

@@ -94,13 +94,17 @@ Google, login, cadastro e renovação devolvem:
 1. Guarde o `accessToken` **em memória** (variável/estado) e envie em todas as chamadas.
 2. Guarde o `refreshToken` de forma persistente para manter a pessoa logada (ex.: `localStorage`). Ele só deve ir para `/api/auth/refresh` e `/api/auth/logout`.
 3. Ao receber `401` em qualquer rota, chame `/api/auth/refresh` **uma única vez** e repita a requisição. Se o refresh também der `401`, mande para a tela de login.
-4. Não faça duas renovações ao mesmo tempo (ex.: duas abas): reaproveite a mesma promessa. Se um token já trocado for reapresentado depois de 30 segundos, a API entende como roubo e encerra **todas** as sessões da pessoa.
+4. Não faça duas renovações ao mesmo tempo (ex.: duas abas): reaproveite a mesma promessa. Se um token já trocado for reapresentado depois de 30 segundos, a API entende como roubo e encerra **todas** as sessões da pessoa. Dentro dos 30 segundos, ele renova a sessão de novo (cobre a resposta que não chegou, como numa página recarregada no meio do pedido), desde que o token que o substituiu ainda não tenha sido usado nem revogado. Token revogado de outro jeito (logout, senha nova, sessões encerradas) só responde `401`, sem derrubar as outras sessões.
 
 ### Proteções
 - **Bloqueio de conta**: 5 senhas erradas seguidas bloqueiam o login por 15 minutos (`429` com `Retry-After`).
 - **Limite por IP**: até 10 chamadas por minuto em cadastro e login com senha; até 60 por minuto em Google, renovação e logout (`429`). O limite maior existe porque numa rede compartilhada (o Wi-Fi da escola) todo mundo sai pelo mesmo IP, e cada página recarregada é uma renovação.
 - **Login com Google**: o segredo do cliente fica só na API; o `redirectUri` precisa ser `/entrar/` de uma origem do CORS; o `id_token` tem assinatura, emissor, público e validade conferidos. Conta nova só com e-mail confirmado pelo Google.
 - **Gravações ao mesmo tempo**: dois aparelhos enviando estudo do mesmo baralho, ou o mesmo pedido repetido enquanto o primeiro grava, esperam um pelo outro (trava do PostgreSQL por baralho e por pessoa, `Data/DbLocks.cs`). Nenhum acerto se perde e o pedido repetido responde 200 com o que já foi salvo.
+- **Erro inesperado**: responde `500` em JSON (`{ "message": ... }`), com os cabeçalhos de CORS. Sem isso, o navegador bloqueava a resposta e o site mostrava "Confira sua internet".
+- **Caractere NUL**: é tirado de todo texto recebido (`DTOs/NoNulStringConverter.cs`). O PostgreSQL não aceita NUL em texto, e uma ficha vinda de um arquivo UTF-16 dava `500`.
+- **Erro de campo**: sempre no formato `{ "errors": { "Campo": ["mensagem"] } }` (`ValidationProblem`), inclusive os que o controller acrescenta ("Senha incorreta." em excluir conta).
+- **Envio de e-mail**: tempo limite de 15 segundos. Se a confirmação não sair, o reenvio responde `503` e o próximo pedido não é barrado pelo intervalo de 1 minuto.
 - **Datas do aparelho**: horários do futuro (relógio adiantado) viram a hora do servidor, no estudo e no histórico importado.
 - **Tokens**: assinatura HS256 com algoritmo fixo; emissor, público e validade conferidos. Os tokens de renovação são aleatórios (256 bits) e só o hash SHA-256 fica no banco.
 
@@ -161,7 +165,7 @@ Direitos da pessoa sobre os próprios dados (LGPD).
 ### Fichas (`/api/cards`)
 - `GET /api/decks/{deckId}/cards` - Lista as fichas de um baralho
 - `GET /api/cards/{id}` - Detalhes de uma ficha
-- `POST /api/cards` - Adiciona uma ficha a um baralho
+- `POST /api/cards` - Adiciona uma ficha a um baralho. Aceita `id` (UUID gerado no aparelho, opcional): se o mesmo pedido chegar de novo, responde `200` com a ficha já criada em vez de criar outra (`409` se o id for de uma ficha de outra pessoa)
 - `PUT /api/cards/{id}` - Atualiza uma ficha
 - `DELETE /api/cards/{id}` - Remove uma ficha
 - Cada ficha devolve `nextReviewAt` e `reviewEase` (revisão espaçada no estilo do Anki; o intervalo são os dias entre `lastAnsweredAt` e `nextReviewAt`, ver [`docs/tarefas/revisao-espacada.md`](docs/tarefas/revisao-espacada.md)), `correctCount`, `incorrectCount`, `lastAnsweredAt` e `lastWasCorrect` (os dois últimos ficam de fora do JSON quando nulos: ficha nunca estudada). O baralho devolve `lastStudiedAt`, a hora em que o último estudo chegou à conta. `POST /api/cards` aceita os mesmos números, para levar o histórico de uma ficha estudada sem login

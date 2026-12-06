@@ -54,6 +54,7 @@ public class AdminService : IAdminService
                 IsAdmin = u.IsAdmin,
                 HasPassword = u.PasswordHash != null,
                 HasGoogle = u.GoogleSubject != null,
+                EmailConfirmed = u.EmailConfirmedAt != null,
                 DeckCount = u.Decks.Count,
                 CreatedAt = u.CreatedAt,
             })
